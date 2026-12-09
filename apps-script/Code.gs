@@ -31,6 +31,7 @@ function doPost(e) {
     return reply_({ ok: false, status: 'error', message: '데이터를 읽지 못했어요.' });
   }
   if (data && data.action === 'sharedUpload') return sharedUpload_(data);  // 선생님 그림 올리기
+  if (data && data.action === 'status') return submitStatus_(data);       // 반별 제출 현황 (선생님)
   if (data && data.image) return saveV2_(data);   // v2 형식
   return saveV1_(data);                            // v1 형식
 }
@@ -259,6 +260,54 @@ function getSheet_(folder) {
     ss.getActiveSheet().appendRow(['제출시각', '학급', '번호', '이름', '위 문구', '아래 문구', '파일명', '링크']);
   }
   return ss.getActiveSheet();
+}
+
+/* ===================== v2: 반별 제출 현황 (선생님) =====================
+ * 사이트의 '📋 제출 현황'에서 선생님 코드와 학급(예: 4-2)을 보내면
+ * 「도장도안_제출/학급」 폴더에 있는 파일과 명단(Roster.gs)을 맞춰서
+ * 낸 학생·안 낸 학생을 알려 줍니다. 코드가 맞을 때만 이름을 내보냅니다.
+ */
+function submitStatus_(d) {
+  try {
+    const code = PropertiesService.getScriptProperties().getProperty('TEACHER_CODE');
+    if (!code) return reply_({ ok: false, badCode: true, error: '선생님 코드가 아직 설정되지 않았어요.' });
+    if (String(d.code || '') !== code) return reply_({ ok: false, badCode: true, error: '선생님 코드가 맞지 않아요.' });
+    const m = String(d.cls || '').match(/^(\d+)-(\d+)$/);
+    if (!m) return reply_({ ok: false, error: '학년과 반을 골라 주세요.' });
+    const g = parseInt(m[1], 10), b = parseInt(m[2], 10), cls = g + '-' + b;
+
+    // 명단: '학년-반-번호' → 이름
+    const rosterAll = (typeof ROSTER !== 'undefined') ? ROSTER : {};
+    const roster = [];
+    Object.keys(rosterAll).forEach(function (k) {
+      const p = k.split('-');
+      if (parseInt(p[0], 10) === g && parseInt(p[1], 10) === b) roster.push({ num: parseInt(p[2], 10), name: rosterAll[k] });
+    });
+    roster.sort(function (x, y) { return x.num - y.num; });
+
+    // 제출 파일: 「학급_번호_이름.png」 (이전제출 폴더는 보지 않음)
+    const submitted = [];
+    const rootIt = DriveApp.getFoldersByName(V2_FOLDER_NAME);
+    if (rootIt.hasNext()) {
+      const fIt = rootIt.next().getFoldersByName(cls);
+      if (fIt.hasNext()) {
+        const files = fIt.next().getFiles();
+        while (files.hasNext()) {
+          const f = files.next();
+          const fm = f.getName().match(/^(\d+-\d+)_(\d+)_(.*)\.png$/i);
+          if (!fm) continue;
+          submitted.push({
+            num: parseInt(fm[2], 10), name: fm[3],
+            time: Utilities.formatDate(f.getLastUpdated(), 'Asia/Seoul', 'M/d HH:mm')
+          });
+        }
+      }
+    }
+    submitted.sort(function (x, y) { return x.num - y.num; });
+    return reply_({ ok: true, cls: cls, roster: roster, submitted: submitted });
+  } catch (err) {
+    return reply_({ ok: false, error: String(err) });
+  }
 }
 
 /* ===================== 공통 ===================== */

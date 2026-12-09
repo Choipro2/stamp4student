@@ -88,6 +88,18 @@
   .upbox { border: 2px dashed var(--line); border-radius: 12px; padding: 12px; width: min(92vw, 760px); box-sizing: border-box; }
   .upbox input[type=text], .upbox input[type=password] { font: inherit; font-size: 16px; padding: 10px 12px; border: 2px solid var(--line); border-radius: 10px; }
   .upbox[hidden] { display: none; }
+  .btn.small { min-height: 0; padding: 6px 12px; font-size: 14px; }
+  .stbox { width: min(94vw, 760px); box-sizing: border-box; overflow: auto; }
+  .stbox input[type=password], .stbox select { font: inherit; font-size: 16px; padding: 8px 10px; border: 2px solid var(--line); border-radius: 10px; }
+  .st-sum { font-weight: 800; font-size: 17px; margin: 4px 0 8px; }
+  .st-miss { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .st-miss span { background: #fde8ea; color: #b8122b; border: 1px solid #f3b6be; border-radius: 999px; padding: 4px 10px; font-weight: 700; font-size: 14px; }
+  .st-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+  .st-grid div { border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; font-size: 14px; display: flex; justify-content: space-between; gap: 6px; }
+  .st-grid div.no { background: #fff5f6; border-color: #f3b6be; }
+  .st-grid div.yes { background: #f2fbf4; border-color: #bfe3c8; }
+  .st-grid small { color: var(--muted); white-space: nowrap; }
+  .st-grid span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pcard { border: 2px solid var(--line); border-radius: 12px; background: #fff; padding: 6px 4px 4px; text-align: center; cursor: pointer; }
   .pcard:active { border-color: var(--accent); }
   .pcard img { width: 100%; aspect-ratio: 1; object-fit: contain; display: block; }
@@ -218,6 +230,7 @@
         <button class="btn" id="btnDownload" style="flex:1" disabled>⬇️ 내려받기</button>
       </div>
       <p class="hint" id="sendHint">학년, 반, 번호, 이름이 있고 그림이나 스티커가 하나라도 있어야 보낼 수 있어요.</p>
+      <div class="row" style="margin-top:6px;justify-content:flex-end"><button class="btn ghost small" id="btnStatus">📋 제출 현황 (선생님)</button></div>
     </div>
   </aside>
 </main>
@@ -270,6 +283,23 @@
       <button class="btn ghost" id="sharedUpToggle">⬆️ 그림 올리기 (선생님)</button>
       <button class="btn ghost" id="sharedReload">🔄 새로고침</button>
       <button class="btn ghost" id="sharedClose">닫기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 제출 현황 (선생님) -->
+<div class="modal" id="statusModal">
+  <div class="box stbox">
+    <p style="margin:0;font-weight:800;font-size:18px">📋 반별 제출 현황</p>
+    <div class="row" style="flex-wrap:wrap;gap:8px;justify-content:flex-start">
+      <input type="password" id="stCode" placeholder="선생님 코드" autocomplete="off" style="flex:1 1 130px">
+      <select id="stGrade"></select><span>학년</span>
+      <select id="stBan"></select><span>반</span>
+      <button class="btn primary" id="stGo">확인</button>
+    </div>
+    <div id="stOut"><p class="hint" style="margin:0">선생님 코드를 넣고 확인을 누르면 낸 학생과 안 낸 학생이 보여요.</p></div>
+    <div class="row">
+      <button class="btn ghost" id="stClose">닫기</button>
     </div>
   </div>
 </div>
@@ -529,6 +559,52 @@ $('btnPreset').addEventListener('click', openPresets);
 const SHARED = { groups: null, group: null };
 $('btnShared').addEventListener('click', () => openShared(false));
 $('sharedReload').addEventListener('click', () => openShared(true));
+// ===== 제출 현황 (선생님) =====
+$('btnStatus').addEventListener('click', () => {
+  $('stGrade').innerHTML = $('grade').innerHTML; $('stBan').innerHTML = $('ban').innerHTML;
+  $('stGrade').value = $('grade').value; $('stBan').value = $('ban').value;
+  try { if (!$('stCode').value) $('stCode').value = sessionStorage.getItem('stamp.tcode') || ''; } catch (e) {}
+  $('statusModal').classList.add('open');
+  if ($('stCode').value && $('stGrade').value && $('stBan').value) loadStatus();
+});
+$('stClose').addEventListener('click', () => $('statusModal').classList.remove('open'));
+$('statusModal').addEventListener('click', e => { if (e.target === $('statusModal')) $('statusModal').classList.remove('open'); });
+$('stGo').addEventListener('click', loadStatus);
+$('stCode').addEventListener('keydown', e => { if (e.key === 'Enter') loadStatus(); });
+const escHtml = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function loadStatus() {
+  const out = $('stOut'), code = $('stCode').value.trim(), g = $('stGrade').value, b = $('stBan').value;
+  if (!code) { out.innerHTML = '<p class="hint" style="margin:0">선생님 코드를 넣어 주세요.</p>'; return; }
+  if (!g || !b) { out.innerHTML = '<p class="hint" style="margin:0">학년과 반을 골라 주세요.</p>'; return; }
+  out.innerHTML = '<p class="hint" style="margin:0">불러오는 중…</p>';
+  try {
+    const r = await fetch(CONFIG.GAS_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'status', code, cls: g + '-' + b }) });
+    const d = await r.json();
+    if (!d.ok) { out.innerHTML = '<p class="hint" style="margin:0;color:#b8122b">' + escHtml(d.error || '불러오지 못했어요.') + '</p>'; return; }
+    try { sessionStorage.setItem('stamp.tcode', code); } catch (e) {}
+    const sub = {}; (d.submitted || []).forEach(x => { sub[x.num] = x; });
+    const roster = d.roster || [];
+    const label = g + '학년 ' + b + '반';
+    let html = '';
+    if (roster.length) {
+      const nums = new Set(roster.map(x => x.num));
+      const extra = (d.submitted || []).filter(x => !nums.has(x.num));
+      const all = roster.map(x => ({ num: x.num, name: x.name })).concat(extra.map(x => ({ num: x.num, name: x.name }))).sort((p, q) => p.num - q.num);
+      const miss = roster.filter(x => !sub[x.num]);
+      html += '<p class="st-sum">' + label + ' · ' + roster.length + '명 중 <span style="color:#1d7a3a">' + (roster.length - miss.length) + '명 제출</span>' + (miss.length ? ', <span style="color:#b8122b">' + miss.length + '명 아직</span>' : ' 🎉 모두 냈어요!') + '</p>';
+      if (miss.length) html += '<p style="margin:0 0 4px;font-weight:700">아직 안 낸 학생</p><div class="st-miss">' + miss.map(x => '<span>' + x.num + '번 ' + escHtml(x.name) + '</span>').join('') + '</div>';
+      html += '<div class="st-grid">' + all.map(x => { const s = sub[x.num]; return '<div class="' + (s ? 'yes' : 'no') + '"><span>' + (s ? '✅' : '⬜') + ' ' + x.num + '번 ' + escHtml(x.name || (s && s.name) || '') + '</span><small>' + (s ? escHtml(s.time) : '아직') + '</small></div>'; }).join('') + '</div>';
+    } else {
+      html += '<p class="st-sum">' + label + ' · ' + (d.submitted || []).length + '명 제출</p>';
+      html += '<p class="hint" style="margin:0 0 8px">이 반은 명단이 없어서 안 낸 학생은 알 수 없어요. 낸 학생만 보여요.</p>';
+      html += '<div class="st-grid">' + (d.submitted || []).map(x => '<div class="yes"><span>✅ ' + x.num + '번 ' + escHtml(x.name) + '</span><small>' + escHtml(x.time) + '</small></div>').join('') + '</div>';
+    }
+    out.innerHTML = html;
+  } catch (e) {
+    out.innerHTML = '<p class="hint" style="margin:0;color:#b8122b">인터넷 연결을 확인하고 다시 눌러 주세요.</p>';
+  }
+}
+
 $('sharedClose').addEventListener('click', () => $('sharedModal').classList.remove('open'));
 $('sharedModal').addEventListener('click', e => { if (e.target === $('sharedModal')) $('sharedModal').classList.remove('open'); });
 async function openShared(force) {
